@@ -1,9 +1,9 @@
-<!DOCTYPE html>
+<selection-tag><!DOCTYPE html>
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>LITBOOK - Perpustakaan Sekolah & E-Book</title>
+  <title>LITBOOK — Perpustakaan Sekolah & E-Book Digital</title>
 
   <!-- PWA Manifest via Data URI (Single File Mandate) -->
   <link rel="manifest" href='data:application/manifest+json;charset=utf-8,%7B%22name%22%3A%22LITBOOK%20Perpustakaan%20Sekolah%22%2C%22short_name%22%3A%22LITBOOK%22%2C%22start_url%22%3A%22.%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%23F4F7FE%22%2C%22theme_color%22%3A%22%233B5BFD%22%2C%22icons%22%3A%5B%7B%22src%22%3A%22data%3Aimage%2Fsvg%2Bxml%3Butf8%2C%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%20100%20100%27%3E%3Crect%20width%3D%27100%27%20height%3D%27100%27%20rx%3D%2724%27%20fill%3D%27%233B5BFD%27%2F%3E%3Ctext%20x%3D%2750%27%20y%3D%2764%27%20font-family%3D%27sans-serif%27%20font-weight%3D%27bold%27%20font-size%3D%2738%27%20fill%3D%27white%27%20text-anchor%3D%27middle%27%3ELB%3C%2Ftext%3E%3C%2Fsvg%3E%22%2C%22sizes%22%3A%22192x192%22%2C%22type%22%3A%22image%2Fsvg%2Bxml%22%7D%5D%7D' />
@@ -136,8 +136,16 @@
       MODE PREVIEW AKTIF — Menggunakan data simulasi lokal (In-Memory). Ubah <code class="bg-black/20 px-1.5 py-0.5 rounded">IS_PREVIEW = false</code> untuk koneksi Firebase produksi.
     </div>
 
+    <!-- ==================== OVERLAY PEMULIHAN SESI SAAT RELOAD ==================== -->
+    <div id="session-loader" class="min-h-screen flex flex-col items-center justify-center p-6 text-center">
+      <div class="w-14 h-14 rounded-2xl bg-[#3B5BFD] text-white flex items-center justify-center shadow-lg shadow-blue-500/30 mb-3 animate-pulse">
+        <span class="text-xl font-extrabold">LB</span>
+      </div>
+      <p class="text-xs font-bold text-gray-500">Memuat perpustakaan digital...</p>
+    </div>
+
     <!-- ==================== HALAMAN LOGIN HYBRID ==================== -->
-    <div id="auth-screen" class="min-h-screen flex items-center justify-center p-4 sm:p-6">
+    <div id="auth-screen" class="hidden min-h-screen flex items-center justify-center p-4 sm:p-6">
       <div class="w-full max-w-md bg-white rounded-[32px] shadow-xl shadow-indigo-950/5 p-6 sm:p-8 border border-gray-100 fade-in">
         <!-- Logo Header -->
         <div class="flex flex-col items-center text-center mb-6">
@@ -922,8 +930,8 @@
 
     // PASTE FIREBASE CONFIG ANDA DI SINI
    const firebaseConfig = {
-        apiKey: "AIzaSyBD5fHUwVpewng-iSwYTIGQN4f-15GRhYk",
-        authDomain: "litbook-88913.firebaseapp.com",
+      apiKey: "AIzaSyBD5fHUwVpewng-iSwYTIGQN4f-15GRhYk",
+      authDomain: "litbook-88913.firebaseapp.com",
       projectId: "litbook-88913",
       storageBucket: "litbook-88913.firebasestorage.app",
       messagingSenderId: "662787285375",
@@ -1104,14 +1112,55 @@
       return (parts[0][0] + parts[1][0]).toUpperCase();
     }
 
-    // ==================== INISIALISASI MODE PREVIEW VS PRODUKSI ====================
+    // ==================== INISIALISASI MODE PREVIEW VS PRODUKSI & PEMULIHAN SESI ====================
+    function saveWindowSession(tokenObj) {
+      try {
+        window.name = 'LITBOOK_SESSION:' + JSON.stringify(tokenObj);
+      } catch (e) {}
+    }
+
+    function readWindowSession() {
+      try {
+        if (window.name && window.name.startsWith('LITBOOK_SESSION:')) {
+          return JSON.parse(window.name.replace('LITBOOK_SESSION:', ''));
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    function clearWindowSession() {
+      try {
+        if (window.name && window.name.startsWith('LITBOOK_SESSION:')) {
+          window.name = '';
+        }
+      } catch (e) {}
+    }
+
+    function showAuthScreen() {
+      const loader = document.getElementById('session-loader');
+      if (loader) loader.classList.add('hidden');
+      document.getElementById('app-shell').classList.add('hidden');
+      document.getElementById('auth-screen').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
     async function initEnvironmentUI() {
       if (IS_PREVIEW) {
         document.getElementById('preview-banner').classList.remove('hidden');
         document.getElementById('preview-login-hint').classList.remove('hidden');
+        applySchoolBranding();
+
+        // Cek apakah ada sesi aktif sebelum halaman di-reload
+        const savedSession = readWindowSession();
+        if (savedSession && savedSession.user) {
+          enterApp(savedSession.user, true);
+          return;
+        }
+        showAuthScreen();
       } else {
         document.getElementById('preview-banner').classList.add('hidden');
         document.getElementById('preview-login-hint').classList.add('hidden');
+
         // Muat pengaturan sekolah publik (logo & nama) agar tampil di halaman login
         try {
           const snap = await getDoc(doc(db, 'settings', 'school_profile'));
@@ -1121,9 +1170,56 @@
         } catch (e) {
           console.warn('Info pengaturan belum tersedia:', e.message);
         }
+        applySchoolBranding();
+
+        // Pantau sesi Firebase Auth (Admin) secara otomatis saat reload
+        let initialCheckDone = false;
+        onAuthStateChanged(auth, async (firebaseUser) => {
+          if (firebaseUser) {
+            initialCheckDone = true;
+            await startRealtimeListeners();
+            enterApp({
+              role: 'admin',
+              id: firebaseUser.uid,
+              memberId: 'ADMIN',
+              name: firebaseUser.email.split('@')[0],
+              subRole: 'Admin Pustakawan',
+              initials: getInitials(firebaseUser.email)
+            }, true);
+          } else if (!initialCheckDone) {
+            initialCheckDone = true;
+            // Jika bukan Admin Firebase Auth, cek apakah Anggota (Siswa/Guru) memiliki sesi aktif & validasi ulang ke Firestore
+            const savedSession = readWindowSession();
+            if (savedSession && savedSession.role === 'member' && savedSession.memberId) {
+              try {
+                const q = query(
+                  collection(db, 'members'),
+                  where('memberId', '==', savedSession.memberId),
+                  where('password', '==', savedSession.password)
+                );
+                const snap = await getDocs(q);
+                if (!snap.empty) {
+                  const docData = snap.docs[0].data();
+                  await startRealtimeListeners();
+                  enterApp({
+                    role: 'member',
+                    id: snap.docs[0].id,
+                    memberId: docData.memberId,
+                    name: docData.name,
+                    subRole: `${docData.role || 'Anggota'} • ${docData.className || ''}`,
+                    initials: getInitials(docData.name)
+                  }, true);
+                  return;
+                }
+              } catch (err) {
+                console.warn('Pemulihan sesi anggota gagal:', err.message);
+              }
+              clearWindowSession();
+            }
+            showAuthScreen();
+          }
+        });
       }
-      applySchoolBranding();
-      lucide.createIcons();
     }
 
     function applySchoolBranding() {
@@ -1237,14 +1333,16 @@
             btn.disabled = false;
             return;
           }
-          enterApp({
+          const userObj = {
             role: 'member',
             id: found.id,
             memberId: found.memberId,
             name: found.name,
             subRole: `${found.role} • ${found.className}`,
             initials: getInitials(found.name)
-          });
+          };
+          saveWindowSession({ role: 'member', user: userObj });
+          enterApp(userObj);
         } else {
           // Mode Produksi: Query murni ke Firestore
           const q = query(
@@ -1259,6 +1357,7 @@
             return;
           }
           const docData = snap.docs[0].data();
+          saveWindowSession({ role: 'member', memberId: memberIdInput, password: passInput });
           await startRealtimeListeners();
           enterApp({
             role: 'member',
@@ -1287,19 +1386,21 @@
       try {
         if (IS_PREVIEW) {
           if (email === 'admin@litbook.sch.id' && password === 'admin123') {
-            enterApp({
+            const userObj = {
               role: 'admin',
               id: 'admin-preview',
               memberId: 'ADMIN',
               name: 'Admin Pustakawan',
               subRole: 'Administrator',
               initials: 'AP'
-            });
+            };
+            saveWindowSession({ role: 'admin', user: userObj });
+            enterApp(userObj);
           } else {
             showToast('Email atau sandi admin demo salah!', 'error');
           }
         } else {
-          // Mode Produksi: Firebase Auth murni
+          // Mode Produksi: Firebase Auth murni (sesi otomatis tersimpan oleh Firebase Auth SDK)
           const cred = await signInWithEmailAndPassword(auth, email, password);
           await startRealtimeListeners();
           enterApp({
@@ -1318,8 +1419,10 @@
       }
     };
 
-    function enterApp(userObj) {
+    function enterApp(userObj, isRestored = false) {
       state.currentUser = userObj;
+      const loader = document.getElementById('session-loader');
+      if (loader) loader.classList.add('hidden');
       document.getElementById('auth-screen').classList.add('hidden');
       document.getElementById('app-shell').classList.remove('hidden');
 
@@ -1338,18 +1441,20 @@
         }
       });
 
-      showToast(`Selamat datang di LITBOOK, ${userObj.name}!`, 'success');
-      navigateTo('dashboard');
+      if (!isRestored) {
+        showToast(`Selamat datang di LITBOOK, ${userObj.name}!`, 'success');
+      }
+      navigateTo(state.activeView || 'dashboard');
       renderAll();
     }
 
     window.handleLogout = async () => {
+      clearWindowSession();
       if (!IS_PREVIEW && auth && auth.currentUser) {
         await signOut(auth);
       }
       state.currentUser = null;
-      document.getElementById('app-shell').classList.add('hidden');
-      document.getElementById('auth-screen').classList.remove('hidden');
+      showAuthScreen();
       showToast('Anda telah keluar dari sesi LITBOOK.', 'info');
     };
 
@@ -2155,4 +2260,4 @@
     initEnvironmentUI();
   </script>
 </body>
-</html>
+</html></selection-tag>
